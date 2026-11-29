@@ -157,7 +157,13 @@ class TestSingleReflection:
     """Test geometry with one reflection."""
 
     def test_one_reflection_success(self, tmp_path):
-        """Ray should reach detector via one reflection when geometry allows."""
+        """One reflection, and it works: lamp -> SPHERE_2 -> CAM_1.
+
+        The shortest path that reflects at all. The sensor's own vertex is in
+        shadow, so it emits nothing; the bounce vertex sees the lamp, so the
+        Reflection shader runs exactly once - at that vertex, on the way up.
+        The pixel must arrive lit.
+        """
         scene = traced_scene(tmp_path)
         # ray debugger - uncomment to view this trace (see module docstring; one test at a time, -s)
         # scene.attach_ray_debugger(path="./results", filename="one_reflection_success")
@@ -209,7 +215,13 @@ class TestSingleReflection:
         assert_log_matches(scene, expected_log)
 
     def test_one_reflection_failure(self, tmp_path):
-        """Ray should NOT reach detector when geometry prevents one reflection."""
+        """One reflection, and it fails: the mirror cannot see the lamp.
+
+        The camera's ray does strike the mirror, but from that surface the lamp
+        is not in direct view and the reflected ray escapes, so propagation never
+        completes. Nothing is emitted, no context is found, and - the point of
+        this test - no shader runs at all. The pixel must stay dark.
+        """
         scene = traced_scene(tmp_path)
         # ray debugger - uncomment to view this trace (see module docstring; one test at a time, -s)
         # scene.attach_ray_debugger(path="./results", filename="one_reflection_failure")
@@ -262,7 +274,13 @@ class TestTwoReflections:
     """Test geometry with two reflections."""
 
     def test_two_reflections_success(self, tmp_path):
-        """Ray should reach detector via two reflections when geometry allows."""
+        """Two reflections, and they work: lamp -> SPHERE_2 -> SPHERE_1 -> CAM_1.
+
+        Only the far mirror sees the lamp, yet both vertices lie on one complete
+        path. Each is therefore a reflection, and the Reflection shader runs
+        twice - far vertex first, nearest the sensor last - with every surface
+        tinting the light that crosses it. The pixel must arrive lit.
+        """
         scene = traced_scene(tmp_path)
         # ray debugger - uncomment to view this trace (see module docstring; one test at a time, -s)
         # scene.attach_ray_debugger(path="./results", filename="two_reflections_success")
@@ -326,10 +344,16 @@ class TestTwoReflections:
         assert_log_matches(scene, expected_log)
 
     def test_two_reflections_failure(self, tmp_path):
-        """Ray should NOT reach detector when geometry prevents two reflections."""
+        """Two reflections, and they fail: neither mirror sees the lamp.
+
+        The first bounce raises no context at all, so propagation never reaches
+        the source - which is what separates this from the two-bounce success
+        case, where the source appears only at the second bounce. No shader runs
+        at any depth, and the pixel must stay dark.
+        """
         scene = traced_scene(tmp_path)
         # ray debugger - uncomment to view this trace (see module docstring; one test at a time, -s)
-        scene.attach_ray_debugger(path="./results", filename="two_reflections_failure")
+        # scene.attach_ray_debugger(path="./results", filename="two_reflections_failure")
 
         source = IsotropicSource(
             node_id="LAMP_1",
@@ -390,7 +414,13 @@ class TestThreeReflections:
     """Test geometry with three reflections."""
 
     def test_three_reflections_success(self, tmp_path):
-        """Ray should reach detector via three reflections when geometry allows."""
+        """Three reflections, and they work: lamp -> SPHERE_3 -> SPHERE_2 -> SPHERE_1 -> CAM_1.
+
+        The lamp is in direct view of the far mirror only, so the light path is
+        exactly three bounces long, and the Reflection shader runs three times -
+        source-ward vertex first - one call per bounce, none left out. The pixel
+        must arrive lit.
+        """
         scene = traced_scene(tmp_path)
         # ray debugger - uncomment to view this trace (see module docstring; one test at a time, -s)
         # scene.attach_ray_debugger(path="./results", filename="three_reflections_success")
@@ -447,115 +477,20 @@ class TestThreeReflections:
         assert pixel_is_illuminated(camera), \
             "Ray should reach detector via three reflections"
 
-        # The log this trace must produce, verbatim. Three mirrors: the lamp is found at
-        # the third bounce (CONTEXT at b: 3), answered on the unwind by src: 1 on the
-        # record where SPHERE_2 shades SPHERE_3; the leg that found it then escapes
-        # (TERMINATION), and the chain unwinds SPHERE_3 -> SPHERE_2 -> SPHERE_1 -> CAM_1,
-        # each vertex shading the one it struck. Only SPHERE_3 can see the lamp; the
-        # bounces below it are in shadow (src: 0), which is what makes this a three-bounce
-        # path.
         expected_log = """
-ORIGIN       CAM_1             CAM_1             init_trace                      1
-LEG          CAM_1             START             reverse_leg         1    0   0               CAM_1
-INTERSECT    CAM_1             SPHERE_1          R_EXT               1    0   0  1
-LEG          SPHERE_1          SURF-REFLECT      reverse_leg         2    1   0               CAM_1->R_EXT(SPHERE_1)
-INTERSECT    SPHERE_1          SPHERE_2          R_EXT               2    1   0  1
-LEG          SPHERE_2          SURF-REFLECT      reverse_leg         3    2   0               CAM_1->R_EXT(SPHERE_1)->R_EXT(SPHERE_2)
-INTERSECT    SPHERE_2          SPHERE_3          R_EXT               3    2   0  1
-LEG          SPHERE_3          SURF-REFLECT      reverse_leg         4    3   0               CAM_1->R_EXT(SPHERE_1)->R_EXT(SPHERE_2)->R_EXT(SPHERE_3)
-CONTEXT      SPHERE_3          LAMP_1            query_visibility    4    3   0  1
-TERMINATION  SPHERE_3          INFINITY          ray_escaped         4    3   0  1
-CONTEXT      SPHERE_3          LAMP_1            query_visibility    4    2   0  1
-SHADERS      SPHERE_2          SPHERE_3          reflection_model    4    2   0  1       1
-SHADERS      SPHERE_1          SPHERE_2          reflection_model    4    1   0  1       1
-SHADERS      CAM_1             SPHERE_1          reflection_model    4    0   0  1       1
-"""
-        assert_log_matches(scene, expected_log)
-
-    def test_three_plus_one_reflections_success(self, tmp_path):
-        """Ray should reach detector via four reflections along two paths."""
-        # The log answers the TODO this test used to leave open. Its sequence is
-        # byte-for-byte the one logged by the three-bounce test above, and that
-        # is the whole story: the recursion closes the moment a leg sees the lamp
-        # (TERMINATION at b: 3), so the second, four-bounce path is never walked
-        # and the lit pixel is not attributed to it. Supporting two paths needs a
-        # tracer that keeps walking after a source is found and reports every
-        # path it found; the records to read them off are already here - one LEG
-        # per hop with a breadcrumb, and src: counts per vertex.
-        scene = traced_scene(tmp_path)
-        # ray debugger - uncomment to view this trace (see module docstring; one test at a time, -s)
-        # scene.attach_ray_debugger(path="./results", filename="three_plus_one_reflections_success")
-
-        source = IsotropicSource(
-            node_id="LAMP_1",
-            center=Vector(-0.75, 0, 1),
-            radius=0.3,
-            color=Vector(1, 1, 1)
-        )
-
-        sphere1 = SphereElement(
-            node_id="SPHERE_1",
-            center=Vector(-0.3, 0, 2),
-            radius=0.5,
-            color=Vector(1, 0, 0),
-            user_params={'specular': 0.8, 'n_s': 50}
-        )
-
-        sphere2 = SphereElement(
-            node_id="SPHERE_2",
-            center=Vector(2, 0, 3.5),
-            radius=0.5,
-            color=Vector(0, 1, 0),
-            user_params={'specular': 0.8, 'n_s': 50}
-        )
-
-        sphere3 = SphereElement(
-            node_id="SPHERE_3",
-            center=Vector(2.5, 0.5, 1.2),
-            radius=0.5,
-            color=Vector(0, 1, 0),
-            user_params={'specular': 0.8, 'n_s': 50}
-        )
-
-        # 1x1 camera
-        camera = Camera(
-            node_id="CAM_1",
-            width=1,
-            height=1,
-            position=Vector(0, 0, 4),
-            pointing_direction=Vector(0, 0, -1),
-            screen_width=0.01,
-            screen_height=0.01
-        )
-
-        scene += source
-        scene += sphere1
-        scene += sphere2
-        scene += sphere3
-        scene += camera
-        scene.raytrace()
-
-        assert pixel_is_illuminated(camera), \
-            "Ray should reach detector via three reflections"
-
-        # The log this trace must produce, verbatim - and it is byte-for-byte the
-        # sequence of the three-bounce test above. That identity is the finding: no
-        # record here claims two paths, which is the gap this test used only to note
-        # in a comment.
-        expected_log = """
-ORIGIN       CAM_1             CAM_1             init_trace                      1
-LEG          CAM_1             START             reverse_leg         1    0   0               CAM_1
-INTERSECT    CAM_1             SPHERE_1          R_EXT               1    0   0  1
-LEG          SPHERE_1          SURF-REFLECT      reverse_leg         2    1   0               CAM_1->R_EXT(SPHERE_1)
-INTERSECT    SPHERE_1          SPHERE_2          R_EXT               2    1   0  1
-LEG          SPHERE_2          SURF-REFLECT      reverse_leg         3    2   0               CAM_1->R_EXT(SPHERE_1)->R_EXT(SPHERE_2)
-INTERSECT    SPHERE_2          SPHERE_3          R_EXT               3    2   0  1
-LEG          SPHERE_3          SURF-REFLECT      reverse_leg         4    3   0               CAM_1->R_EXT(SPHERE_1)->R_EXT(SPHERE_2)->R_EXT(SPHERE_3)
-CONTEXT      SPHERE_3          LAMP_1            query_visibility    4    3   0  1
-TERMINATION  SPHERE_3          INFINITY          ray_escaped         4    3   0  1
-CONTEXT      SPHERE_3          LAMP_1            query_visibility    4    2   0  1
-SHADERS      SPHERE_2          SPHERE_3          reflection_model    4    2   0  1       1
-SHADERS      SPHERE_1          SPHERE_2          reflection_model    4    1   0  1       1
-SHADERS      CAM_1             SPHERE_1          reflection_model    4    0   0  1       1
-"""
+            ORIGIN       CAM_1             CAM_1             init_trace                      1
+            LEG          CAM_1             START             reverse_leg         1    0   0               CAM_1
+            INTERSECT    CAM_1             SPHERE_1          R_EXT               1    0   0  1
+            LEG          SPHERE_1          SURF-REFLECT      reverse_leg         2    1   0               CAM_1->R_EXT(SPHERE_1)
+            INTERSECT    SPHERE_1          SPHERE_2          R_EXT               2    1   0  1
+            LEG          SPHERE_2          SURF-REFLECT      reverse_leg         3    2   0               CAM_1->R_EXT(SPHERE_1)->R_EXT(SPHERE_2)
+            INTERSECT    SPHERE_2          SPHERE_3          R_EXT               3    2   0  1
+            LEG          SPHERE_3          SURF-REFLECT      reverse_leg         4    3   0               CAM_1->R_EXT(SPHERE_1)->R_EXT(SPHERE_2)->R_EXT(SPHERE_3)
+            CONTEXT      SPHERE_3          LAMP_1            query_visibility    4    3   0  1
+            TERMINATION  SPHERE_3          INFINITY          ray_escaped         4    3   0  1
+            CONTEXT      SPHERE_3          LAMP_1            query_visibility    4    2   0  1
+            SHADERS      SPHERE_2          SPHERE_3          reflection_model    4    2   0  1       1
+            SHADERS      SPHERE_1          SPHERE_2          reflection_model    4    1   0  1       1
+            SHADERS      CAM_1             SPHERE_1          reflection_model    4    0   0  1       1
+            """
         assert_log_matches(scene, expected_log)

@@ -30,6 +30,11 @@ array content, so an expectation is byte-stable. Two things follow:
   known sequence and can tell which line diverges, and so whether the scene
   geometry or the tracer is at fault.
 
+The scaffolding - `traced_scene`, `assert_log_matches`, `pixel_is_illuminated` -
+is shared with the transmission and mixed-path tests and lives in
+`tests/trace_support.py`, which also explains why those scenes clamp the
+reflection budget.
+
 Names in the logs are the `node_id`s each test issues at construction - required and
 validated by `validate_node_id` in `src/utilities/logconfig.py` - so a log reads like
 the scene it traces: CAM_1, LAMP_1, SPHERE_1...
@@ -84,78 +89,18 @@ Two conditions the call depends on:
 opening a window, which is what to use when only the file matters.
 """
 
-import logging
 import pytest
-import numpy as np
 from src.math.vector import Vector
-from src.scene.scene import Scene
 from src.element.element import SphereElement
 from src.element.source import IsotropicSource
 from src.element.detector import Camera
-from src.utilities.logconfig import read_log_lines
-
-
-def pixel_is_illuminated(camera: Camera) -> bool:
-    """
-    Check if a 1x1 camera pixel received any light.
-    
-    Args:
-        camera: Camera with 1x1 resolution
-        
-    Returns:
-        True if pixel has non-zero intensity, False otherwise
-    """
-    data = camera._reverse_trace_data
-
-    if any(arr.size > 1 for arr in (data.x, data.y, data.z)):
-        raise ValueError("Sensor data should be 1-dimensional. Ensure sensor has 1 pixel only.")
-
-    return bool((data.x[0] > 0) or (data.y[0] > 0) or (data.z[0] > 0))
-
-
-def traced_scene(tmp_path) -> Scene:
-    """
-    A reverse-tracing scene that records every step to a per-test log file.
-
-    The log is the pass-fail criterion of these tests: `Scene.__init__` attaches
-    a `DEBUG` file handler, so every hop, context query, shader emission and
-    termination the tracer makes is written down for `assert_log_matches` below.
-
-    Args:
-        tmp_path: pytest's per-test temporary directory
-
-    Returns:
-        A Scene logging to `<tmp_path>/trace.log`
-    """
-    return Scene(reverse_trace=True, log_level=logging.DEBUG,
-                 log_file=str(tmp_path / "trace.log"))
-
-
-def assert_log_matches(scene: Scene, expected_log: str) -> None:
-    """
-    Assert the trace log is exactly the known sequence of records.
-
-    Compares every record, in order, field for field - not a substring, not a
-    sample of stages. On failure both traces are printed in full so the
-    diverging line, and so which of the geometry and the tracer is at fault,
-    can be read off directly.
-
-    Args:
-        scene: Scene whose `raytrace()` has already been called
-        expected_log: the known sequence, one record per line
-    """
-    actual = "\n".join(read_log_lines(scene.log_file))
-    expected = "\n".join(line.strip() for line in expected_log.strip().splitlines())
-    assert actual == expected, (
-        "the trace log does not match the known sequence\n"
-        f"--- actual trace ({scene.log_file}) ---\n{actual}\n"
-        f"--- known sequence ---\n{expected}"
-    )
+from tests.trace_support import assert_log_matches, pixel_is_illuminated, traced_scene
 
 
 class TestSingleReflection:
     """Test geometry with one reflection."""
 
+    @pytest.mark.reflection
     def test_one_reflection_success(self, tmp_path):
         """One reflection, and it works: lamp -> SPHERE_2 -> CAM_1.
 
@@ -214,6 +159,7 @@ class TestSingleReflection:
             """
         assert_log_matches(scene, expected_log)
 
+    @pytest.mark.reflection
     def test_one_reflection_failure(self, tmp_path):
         """One reflection, and it fails: the mirror cannot see the lamp.
 
@@ -273,6 +219,7 @@ class TestSingleReflection:
 class TestTwoReflections:
     """Test geometry with two reflections."""
 
+    @pytest.mark.reflection
     def test_two_reflections_success(self, tmp_path):
         """Two reflections, and they work: lamp -> SPHERE_2 -> SPHERE_1 -> CAM_1.
 
@@ -343,6 +290,7 @@ class TestTwoReflections:
             """
         assert_log_matches(scene, expected_log)
 
+    @pytest.mark.reflection
     def test_two_reflections_failure(self, tmp_path):
         """Two reflections, and they fail: neither mirror sees the lamp.
 
@@ -413,6 +361,7 @@ class TestTwoReflections:
 class TestThreeReflections:
     """Test geometry with three reflections."""
 
+    @pytest.mark.reflection
     def test_three_reflections_success(self, tmp_path):
         """Three reflections, and they work: lamp -> SPHERE_3 -> SPHERE_2 -> SPHERE_1 -> CAM_1.
 

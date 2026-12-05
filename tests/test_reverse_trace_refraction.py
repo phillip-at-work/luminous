@@ -71,17 +71,30 @@ Viewing a trace in 3D (the ray debugger)
 
 Every test carries a commented-out `scene.attach_ray_debugger(...)` call on the
 line below the scene. Uncomment it to see that test's geometry and the rays it
-traced in a vtk window (gold = elements, green = sensor, blue = the traced leg,
-magenta = a leg that found a source, cyan = a transmitted leg, red arrow = the
-sensor's pointing direction). Press `s` in the window to save a screenshot into
-`path`. The plot fires at interpreter exit, so run ONE test at a time, and give
-it `-s` so the window receives the event loop:
+traced in a vtk window (gold = elements, green = sensor, blue = a leg in the
+surrounding medium - the sensor's first leg and any leg outside a volume, cyan = a
+leg crossing a volume, red = a leg reflected inside a volume, magenta = a visibility
+query to a source, red arrow = the sensor's pointing direction). Press `s` in the
+window to save a screenshot into `path`. The plot fires at interpreter exit, so run
+ONE test at a time, and give it `-s` so the window receives the event loop:
 
     pytest "tests/test_reverse_trace_refraction.py::TestSingleRefraction::test_one_refraction_success" -s
 
 It must stay BEFORE the `scene +=` lines (`Scene.__iadd__` is what hands each
 element to the debugger), and it needs `vtk`, installed in the `luminous` conda
 env. Left commented out, no test imports vtk at all.
+
+Two things the window shows that the log cannot:
+
+- Bending. A ray entering a `refractive_index=1.5` sphere off-axis strikes a curved
+  wall at an angle and bends toward the normal; the further from the sphere's axis,
+  the sharper the bend. An index-matched element bends NOTHING - Snell's law is an
+  equality when the two indices match - so `TestTransmissionIsATint`'s ray runs
+  straight through its glass, measured at 0.000 degrees of deviation. That straight
+  line is the geometry those tests ask for, not a fault to chase.
+- Where a picture ends. A leg is drawn only when it reaches an intersection, so a
+  ray that escapes to infinity has no arrow; a chain's last visible arrow is the one
+  that hit something, and the magenta arrows are visibility queries, not legs.
 """
 
 import numpy as np
@@ -687,6 +700,12 @@ class TestTransmissionIsATint:
     `colour * colour * source_colour`: one tint per wall and nothing else. That
     makes the arithmetic legible, which is the point: these two tests are about what
     the tint DOES, and the log beside them is the same ten rows in both.
+
+    An index-matched wall also bends nothing, so the ray debugger draws these two
+    traces as a straight line through the glass (measured deviation 0.000 degrees,
+    against 16.6 degrees for the same geometry at `refractive_index=1.5`). That is
+    the geometry these tests need, not a missing refraction: Snell's law is an
+    equality when the indices on the two sides of a wall are the same.
     """
 
     @pytest.mark.transmission
@@ -699,12 +718,10 @@ class TestTransmissionIsATint:
         tints run and both are recorded, and each is a term of the pixel sum that
         happens to be zero. A `SHADERS` row is a term of the sum, not a promise that
         the sum is bright.
-
-        This is the scene the refraction examples shipped with - red lamp, green
-        glass - and the black pixels they showed were this product. Their sources are
-        broadband now, so the examples have spectrum to transmit.
         """
         scene = traced_scene(tmp_path)
+        # ray debugger - uncomment to view this trace (see module docstring; one test at a time, -s)
+        # scene.attach_ray_debugger(path="./results", filename="filter_absorbs_only_source")
 
         source = IsotropicSource(
             node_id="LAMP_1",
@@ -771,6 +788,8 @@ class TestTransmissionIsATint:
         the refraction examples run on, pinned as arithmetic.
         """
         scene = traced_scene(tmp_path)
+        # ray debugger - uncomment to view this trace (see module docstring; one test at a time, -s)
+        # scene.attach_ray_debugger(path="./results", filename="broadband_source_tinted_chain")
 
         source = IsotropicSource(
             node_id="LAMP_1",

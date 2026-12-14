@@ -847,3 +847,119 @@ class TestTransmissionIsATint:
             ("one tint per wall, times the source's own colour: "
              "pixel == colour^2 * source_colour")
 
+    @pytest.mark.transmission
+    def test_two_volumes_in_series_tint_every_wall_once(self, tmp_path):
+        """Two glasses one behind the other: four walls, four tints, one product.
+
+        Index-matched again, so the ray flies straight through all four walls and
+        the pixel is arithmetic a reader can do by eye. Each wall contributes its
+        colour once - two walls per volume, so each colour is squared - each volume
+        contributes Beer-Lambert attenuation over the chord the ray cuts through it,
+        and the lamp is white so it contributes 1:
+
+            pixel = colour1^2 * colour2^2 * exp(-absorbance * (chord1 + chord2))
+                  = (0.2, 0.4, 1.0)^2 * (1.0, 0.5, 0.25)^2 * exp(-0.5 * 1.597)
+                  ~ (0.018, 0.018, 0.028)
+
+        Two volumes ask for the log contract at depth: four `T_IN`/`T_OUT` pairs in
+        order, four `transmission_model` rows, and the path string growing one wall
+        at a time. `multi_volume_transmittance.py` prints this same product for one,
+        two and three balls; this pins it.
+        """
+        scene = traced_scene(tmp_path)
+        # ray debugger - uncomment to view this trace (see module docstring; one test at a time, -s)
+        scene.attach_ray_debugger(path="./results", filename="two_volumes_in_series")
+
+        source = IsotropicSource(
+            node_id="LAMP_1",
+            center=Vector(0, 0, 0),
+            radius=0.3,
+            color=Vector(1, 1, 1)
+        )
+
+        glass1 = SphereElement(
+            node_id="GLASS_1",
+            center=Vector(0, 0, 2),
+            radius=0.4,
+            color=Vector(0.2, 0.4, 1.0),
+            transparent=True,
+            refractive_index=1.0,
+            user_params={'specular': 0.0, 'n_s': 50, 'absorbance': 0.5}
+        )
+
+        glass2 = SphereElement(
+            node_id="GLASS_2",
+            center=Vector(0, 0, 0.9),
+            radius=0.4,
+            color=Vector(1.0, 0.5, 0.25),
+            transparent=True,
+            refractive_index=1.0,
+            user_params={'specular': 0.0, 'n_s': 50, 'absorbance': 0.5}
+        )
+
+        # 1x1 camera
+        camera = Camera(
+            node_id="CAM_1",
+            width=1,
+            height=1,
+            position=Vector(0, 0, 4),
+            pointing_direction=Vector(0, 0, -1),
+            screen_width=0.01,
+            screen_height=0.01
+        )
+
+        scene += source
+        scene += glass1
+        scene += glass2
+        scene += camera
+        scene.raytrace()
+
+        expected_log = """
+            ORIGIN       CAM_1             CAM_1             init_trace                      1
+            LEG          CAM_1             START             reverse_leg         1    0   0               CAM_1
+            INTERSECT    CAM_1             GLASS_1           T_IN                1    0   0  1
+            LEG          GLASS_1           TRANS-IN          reverse_leg         2    0   1               CAM_1->T_IN(GLASS_1)
+            INTERSECT    GLASS_1           GLASS_1           T_OUT               2    0   1  1
+            LEG          GLASS_1           TRANS-OUT         reverse_leg         3    0   2               CAM_1->T_IN(GLASS_1)->T_OUT(GLASS_1)
+            INTERSECT    GLASS_1           GLASS_2           T_IN                3    0   2  1
+            LEG          GLASS_2           TRANS-IN          reverse_leg         4    0   3               CAM_1->T_IN(GLASS_1)->T_OUT(GLASS_1)->T_IN(GLASS_2)
+            INTERSECT    GLASS_2           GLASS_2           T_OUT               4    0   3  1
+            LEG          GLASS_2           TRANS-OUT         reverse_leg         5    0   4               CAM_1->T_IN(GLASS_1)->T_OUT(GLASS_1)->T_IN(GLASS_2)->T_OUT(GLASS_2)
+            CONTEXT      GLASS_2           LAMP_1            query_visibility    5    0   4  1
+            TERMINATION  GLASS_2           INFINITY          ray_escaped         5    0   4  1
+            SHADERS      GLASS_2           GLASS_2           transmission_model  5    0   3  1       1
+            SHADERS      GLASS_1           GLASS_2           transmission_model  5    0   2  1       1
+            SHADERS      GLASS_1           GLASS_1           transmission_model  5    0   1  1       1
+            SHADERS      CAM_1             GLASS_1           transmission_model  5    0   0  1       1
+            """
+        assert_log_matches(scene, expected_log)
+
+        assert pixel_is_illuminated(camera), \
+            "a chain of four transmitting walls must light the pixel"
+
+        pixel = np.array(camera._reverse_trace_data.components())[:, 0]
+
+        # Derive the expectation rather than paste it. The 1x1 grid's one pixel sits
+        # at the screen's CORNER, so the ray runs a hair off the balls' shared axis
+        # and each chord is a shade under the diameter 2R. Take the ray the trace
+        # actually flew, exactly as `Camera._compute_initial_ray_directions` builds
+        # it: the pixel's offset from the camera position, with the pointing
+        # direction's z added to that OFFSET (not to the pixel's absolute z).
+        origin = Vector(camera.pixels.x[0], camera.pixels.y[0], camera.pixels.z[0])
+        offset_from_position = origin - camera.position
+        ray = Vector(offset_from_position.x,
+                     offset_from_position.y,
+                     offset_from_position.z + camera.pointing_direction.z).norm()
+
+        tint = np.array([1.0, 1.0, 1.0])
+        for glass in (glass1, glass2):
+            offset = (glass.center - origin).cross(ray, normalize=False).magnitude()
+            chord = 2 * max(glass.radius ** 2 - offset ** 2, 0.0) ** 0.5
+            tint = tint * np.array([glass.color.x, glass.color.y, glass.color.z]) ** 2 \
+                       * np.exp(-glass.absorbance * chord)
+
+        assert np.allclose(pixel, tint, rtol=1e-4), \
+            ("transmittance composes through volumes: every wall tints once, "
+             "every volume attenuates once over its own chord")
+
+

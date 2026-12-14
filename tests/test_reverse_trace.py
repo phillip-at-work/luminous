@@ -85,8 +85,10 @@ Two conditions the call depends on:
   base. Left commented out, no test imports vtk at all and the suite runs, and
   stays as fast, as it was.
 
-`scene.attach_ray_debugger(display_3d_plot=False)` renders off-screen instead of
-opening a window, which is what to use when only the file matters.
+`scene.attach_ray_debugger(display_3d_plot=False)` renders off-screen and writes the
+PNG without opening a window: with no interactor there is no `s` keypress to press,
+so the off-screen branch saves the frame itself. That is what to use when only the
+file matters. The frame carries no cube axes - those actors belong to the window.
 """
 
 import pytest

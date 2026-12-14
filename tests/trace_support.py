@@ -18,12 +18,30 @@ expectation is byte-stable. The vocabulary of the `TYPE` column is declared in
 `R_EXT` (reflection off the outside of a volume), `R_INT` (reflection off the
 inside wall), `T_IN` (transmission into a volume) and `T_OUT` (transmission out).
 
+What a `SHADERS` record means
+-----------------------------
+A detector model runs ONLY on a trajectory that reaches a source: `emission_model`
+at the sensor's own `End` vertex, `reflection_model` at a surface that is lit or
+that brought light back, `transmission_model` at a wall that light is crossing.
+A model belongs to a TRANSITION, per `src/state_machine/state-tabulation.md`: a
+volume crossed straight is two `Transmit` transitions - `T_IN` in, `T_OUT` out -
+so it is tinted at both walls and contributes two `SHADERS` rows, and a chain of n
+elements carries 2n of them. So the `SHADERS` records of a trace are exactly the
+terms summed into the data set, and a leg that never finds a source is traced and
+logged with no model at all. The `src:` column counts the terms one call shades at
+once. A test that sees a `SHADERS` row it cannot account for as light has found a
+bug, not a quirk - and so has one whose row count is not two per element crossed.
+A term is allowed to be ZERO: the gate is that the chain ENDED AT a source, not that
+the light which arrived is bright, so a source whose spectrum a wall absorbs still
+tints both walls, at zero - see
+`tests/test_reverse_trace_refraction.py::TestTransmissionIsATint`.
+
 Why some scenes clamp the bounce budget
 ---------------------------------------
 `Scene` forks a leg at every surface a ray strikes. A transparent element forks
 a transmission pair *and* a reflection leg, and a leg inside a volume forks
-again at the far wall - one bounce, one exit leg, one shader record, per level -
-down to `BOUNCE_COUNT`, which is 10 in production. One transparent sphere
+again at the far wall - one bounce and one exit leg per level, and a shader record
+only where the leg finds light - down to `BOUNCE_COUNT`, which is 10 in production. One transparent sphere
 therefore produces several dozen records and a chain of them several hundred,
 which is more log than a geometry test can carry.
 
@@ -60,7 +78,7 @@ def pixel_is_illuminated(camera: Camera) -> bool:
     return bool((data.x[0] > 0) or (data.y[0] > 0) or (data.z[0] > 0))
 
 
-def traced_scene(tmp_path) -> Scene:
+def traced_scene(tmp_path, index_of_refraction: int = 1) -> Scene:
     """
     A reverse-tracing scene that records every step to a per-test log file.
 
@@ -70,15 +88,19 @@ def traced_scene(tmp_path) -> Scene:
 
     Args:
         tmp_path: pytest's per-test temporary directory
+        index_of_refraction: the index of the medium filling the Scene (air, 1).
+            A scene whose elements are NOT denser than this total-reflects at
+            their ENTRANCE walls - the tabulation's `Reflect (TIR)` row - which
+            is what the fork tests need.
 
     Returns:
         A Scene logging to `<tmp_path>/trace.log`
     """
-    return Scene(reverse_trace=True, log_level=logging.DEBUG,
-                 log_file=str(tmp_path / "trace.log"))
+    return Scene(reverse_trace=True, index_of_refraction=index_of_refraction,
+                 log_level=logging.DEBUG, log_file=str(tmp_path / "trace.log"))
 
 
-def clamped_scene(tmp_path, monkeypatch, bounce_count: int) -> Scene:
+def clamped_scene(tmp_path, monkeypatch, bounce_count: int, index_of_refraction: int = 1) -> Scene:
     """
     A reverse-tracing scene whose reflection budget is clamped for readability.
 
@@ -91,12 +113,13 @@ def clamped_scene(tmp_path, monkeypatch, bounce_count: int) -> Scene:
         tmp_path: pytest's per-test temporary directory
         monkeypatch: pytest's monkeypatch fixture
         bounce_count (int): reflection budget to install for this test
+        index_of_refraction: the index of the medium filling the Scene
 
     Returns:
         A Scene logging to `<tmp_path>/trace.log`, traced with the clamped budget
     """
     monkeypatch.setattr("src.scene.scene.BOUNCE_COUNT", bounce_count)
-    return traced_scene(tmp_path)
+    return traced_scene(tmp_path, index_of_refraction=index_of_refraction)
 
 
 def assert_log_matches(scene: Scene, expected_log: str) -> None:

@@ -473,5 +473,23 @@ class ConcreteRayDebugger(RayDebugger):
             render_window_interactor.Start()
             
         else:
+            # print frame to file without displaying
             render_window.SetOffScreenRendering(1)
+            render_window.SetSize(1200, 900)
+            render_window.Render()
+
+            self.screenshot_counter += 1
+            screenshot_filename = f"{self.filename}_{self.timestamp}_{self.screenshot_counter}.png"
+            screenshot_full_path = os.path.join(self.path, screenshot_filename)
+            print(f"Saving off-screen screenshot as: {screenshot_full_path}")
+
+            window_to_image_filter = self.vtk.vtkWindowToImageFilter()
+            window_to_image_filter.SetInput(render_window)
+            window_to_image_filter.Update()
+
+            image_writer = self.vtk.vtkPNGWriter()
+            image_writer.SetFileName(screenshot_full_path)
+            image_writer.SetInputConnection(window_to_image_filter.GetOutputPort())
+            image_writer.Write()
+
             render_window.Render()

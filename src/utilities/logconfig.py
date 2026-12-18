@@ -22,6 +22,14 @@ the clock back for live debugging, accepting that its prefix breaks the offsets.
 
 The log file is truncated when the logger is set up, so the file is exactly the
 trace of the Scene that created it, not an append log of every run.
+
+The file is written in the order the ray tree is walked, so a trajectory - one
+root-to-leaf path of that tree, which is what a reader means by "a ray path" - is
+a reading of the table rather than a row in it. `trajectory_clusters` groups rows
+by the `path:` breadcrumb and that order, `format_trajectories` renders the
+grouping as one block per detector, and `python -m src.utilities.logconfig
+<log_file> --trajectories` prints it. Nothing is added to the file to make this
+possible: a log a test asserts byte for byte cannot grow a column.
 """
 
 import logging
@@ -307,6 +315,239 @@ def read_log_table(log_file, types=None) -> str:
         return ""
     return "\n".join([HEADER_LINE] + rows)
 
+# --- trajectory organization (read-side) ------------------------------------
+# A trace log is written in the order the ray tree is walked: down a fork, unwind
+# it, take the next. A TRAJECTORY is one root-to-leaf path of that tree - what a
+# reader means by "a ray path" - and it is recoverable from what the file already
+# says: the `path:` breadcrumb of a `LEG` row, and the trace order that nests a
+# leg inside the leg that forked it. No column is added, because a byte-for-byte
+# asserted log cannot grow one: this is a reading of the table, not a change to it.
+
+END_OUTCOME = "end"                    # a source is in direct view from this leg
+INTERIOR_OUTCOME = "interior"          # this leg forks children: a prefix, not a path
+UNFINISHED_OUTCOME = "unfinished"      # no source, no termination, no child: a log gap
+TRAJECTORY_OUTCOMES = (END_OUTCOME, "ray_escaped", "bounces_exhausted",
+                       "transmit_budget_exhausted", INTERIOR_OUTCOME, UNFINISHED_OUTCOME)
+
+PATH_OFFSET = sum(width for _, width in LOG_COLUMNS) + len(LOG_GUTTER) * len(LOG_COLUMNS)
+
+
+def column_of(row: str, name: str) -> str:
+    """Slice one fixed-width column out of a laid-out row, at its declared offset.
+
+    A cell wider than its column (a `node_id` past 16 characters) shifts what
+    follows, per the layout rules in `format_row`; the readers here are for the
+    bounded ids the examples and tests issue.
+    """
+    offset = 0
+    for column, width in LOG_COLUMNS:
+        if column == name:
+            return row[offset:offset + width].strip()
+        offset += width + len(LOG_GUTTER)
+    return ""
+
+
+def path_of(row: str) -> str:
+    """The `path:` field of a laid-out row: the free text after the last column."""
+    return row[PATH_OFFSET:].strip()
+
+
+def _leg(detector: str, breadcrumb: str, depth: int, row: str) -> dict:
+    """One leg of the tree, empty of outcome and children, ready to be filled."""
+    return {"detector": detector, "breadcrumb": breadcrumb, "depth": depth,
+            "outcome": None, "shaders": 0, "children": 0, "rays": column_of(row, "n"),
+            "b": column_of(row, "b"), "d": column_of(row, "d"),
+            "legs_seen": 0, "subtree": [], "rows": [row]}
+
+
+def _author(stack: list, current: dict, row: str) -> dict:
+    """The open leg a breadcrumb-less row was written by.
+
+    A parent leg writes its own rows - its `INTERSECT` forks, the `SHADERS` call
+    it makes, its `TERMINATION` - AFTER its children's whole subtree, so the
+    newest open leg is not always the author. The `b:`/`d:` counters of a row are
+    the counters of the leg that wrote it, so the newest open leg whose counters
+    match is the author; with no match, the newest open leg.
+    """
+    bounce, transmission_depth = column_of(row, "b"), column_of(row, "d")
+    for leg in reversed(stack):
+        if leg["b"] == bounce and leg["d"] == transmission_depth:
+            return leg
+    return current
+
+
+def _assign_outcome(leg: dict) -> str:
+    """What this leg became, from the rows attributed to it, deepest legs first.
+
+    `end` when a `CONTEXT` row says a source is in direct view from this leg - the
+    `End` vertex of the state tabulation. Otherwise the action of its last
+    `TERMINATION` row, which is the log's own word for how the leg died. Otherwise
+    `interior` if it forks children, `unfinished` if nothing explains it.
+    """
+    for child in leg["subtree"]:
+        _assign_outcome(child)
+
+    terminations = [column_of(row, "action") for row in leg["rows"] if type_of(row) == TERMINATION]
+
+    if any(type_of(row) == CONTEXT for row in leg["rows"]):
+        leg["outcome"] = END_OUTCOME
+    elif terminations:
+        leg["outcome"] = terminations[-1]
+    elif leg["children"]:
+        leg["outcome"] = INTERIOR_OUTCOME
+    else:
+        leg["outcome"] = UNFINISHED_OUTCOME
+
+    return leg["outcome"]
+
+
+def _subtree_shaders(leg: dict) -> int:
+    """The `SHADERS` rows of this leg's subtree: the terms its light contributes."""
+    return leg["shaders"] + sum(_subtree_shaders(child) for child in leg["subtree"])
+
+
+def _leaves(leg: dict) -> list:
+    """The legs of this subtree that fork no further: the trajectories themselves."""
+    if not leg["subtree"]:
+        return [leg]
+    leaves = []
+    for child in leg["subtree"]:
+        leaves.extend(_leaves(child))
+    return leaves
+
+
+
+
+def trajectory_clusters(rows) -> list:
+    """Group trace rows by the trajectory each one was written for.
+
+    Args:
+        rows (list): laid-out trace rows, in trace order - `read_log_lines` gives
+            you exactly that.
+
+    Returns one dict per detector, in trace order:
+
+        detector       the root's `node_id`
+        breadcrumb     the root's breadcrumb
+        tree_shaders   `SHADERS` rows in the whole tree: the terms summed into pixels
+        trajectories   the legs that fork no further, in trace order - the ray paths
+        legs           every leg of the tree, in trace order
+        rows           every row of this tree, in the order the file wrote them
+
+    Each leg carries `breadcrumb`, `depth`, `outcome`, `shaders` (the models that
+    ran AT that leg's vertex), `rays`, `children` and its own `rows`. Nesting comes
+    from the breadcrumb and the order: a leg at depth n sits inside the last leg at
+    depth n-1, and a sibling closes every leg at its own depth or deeper - which
+    works because `NODE_ID_PATTERN` forbids a `node_id` from containing a
+    breadcrumb delimiter.
+
+    A leg with children is a trajectory PREFIX, so `trajectories` lists the legs
+    with `children == 0`: what a reader wants when they ask which paths this scene
+    produced, where each ended, and how many shader terms each gathered. The root
+    leg IS the cluster dict, so its `rows` are the tree's.
+
+    A row with no breadcrumb - `INTERSECT`, `CONTEXT`, `SHADERS`, `TERMINATION` -
+    is attributed to the leg that WROTE it, found by the `b:`/`d:` counters (see
+    `_author`), because a parent writes its own rows after its children's whole
+    subtree. So a trajectory's `shaders` counts the models that ran at that path's
+    own vertex, and the tint a path earns is written on the wall it left, one leg
+    up: the detector line, which counts the whole tree, is the number of terms
+    summed into the data set.
+    """
+    roots: list = []
+    stack: list = []
+    current = None
+
+    for row in rows:
+        record_type = type_of(row)
+
+        if record_type == ORIGIN:
+            stack.clear()
+            root = _leg(column_of(row, "from"), column_of(row, "from"), 0, row)
+            root["tree_rows"] = []
+            roots.append(root)
+            stack.append(root)
+            current = root
+
+        elif record_type == LEG:
+            breadcrumb = path_of(row)
+            depth = breadcrumb.count(PATH_SEPARATOR)
+            del stack[depth:]                     # a sibling closes deeper legs
+            parent = stack[-1] if stack else None
+            origin = column_of(row, "from")
+
+            if parent is None and roots and not roots[-1]["legs_seen"] and roots[-1]["detector"] == origin:
+                current = roots[-1]               # the START leg IS the root `ORIGIN` opened
+                current["breadcrumb"] = breadcrumb
+                current["b"], current["d"] = column_of(row, "b"), column_of(row, "d")
+                current["rows"].append(row)
+            else:
+                current = _leg(origin if parent is None else parent["detector"],
+                               breadcrumb, depth, row)
+                if parent is None:
+                    roots.append(current)
+                else:
+                    parent["children"] += 1
+                    parent["subtree"].append(current)
+            stack.append(current)
+            current["legs_seen"] += 1
+
+        elif current is not None:
+            author = (_author(stack, current, row)
+                      if record_type in (CONTEXT, INTERSECT, SHADERS, TERMINATION) else current)
+            author["rows"].append(row)
+            if record_type == SHADERS:
+                author["shaders"] += 1
+
+        if stack:
+            stack[0]["tree_rows"].append(row)
+
+    for root in roots:
+        _assign_outcome(root)
+        root["legs"] = [root] + [leg for child in root["subtree"] for leg in _legs_of(child)]
+        for leg in root["legs"]:
+            # the rays this leg walked: `n:` of the first row of the leg that carries it
+            leg["rays"] = next((column_of(row, "n") for row in leg["rows"] if column_of(row, "n")), "-")
+        root["trajectories"] = _leaves(root)
+        root["tree_shaders"] = _subtree_shaders(root)
+        # every row of this tree, in the order the file wrote them
+        root["rows"] = root.pop("tree_rows")
+
+    return roots
+
+
+def _legs_of(leg: dict) -> list:
+    """This leg and every leg below it, in trace order."""
+    legs = [leg]
+    for child in leg["subtree"]:
+        legs.extend(_legs_of(child))
+    return legs
+
+
+def format_trajectories(clusters) -> str:
+    """Render `trajectory_clusters` as one block per detector.
+
+    A header line - the detector, the `SHADERS` rows of its whole tree (the terms
+    summed into the data set), and how many trajectories and legs it walked - then
+    one line per trajectory: its breadcrumb, how the log says it ended, the rays
+    that walked it, and the shader terms that ran at its own vertex. A trajectory
+    with `shaders 0` was traced and found no light, or earned its tint on a wall
+    behind it; `trajectory_clusters` says which.
+    """
+    blocks = []
+
+    for root in clusters:
+        trajectories = root["trajectories"]
+        width = max([len(root["breadcrumb"])] + [len(leg["breadcrumb"]) for leg in trajectories])
+        lines = [f"{root['detector']}  {root['tree_shaders']} shader term(s), "
+                 f"{len(trajectories)} trajector(ies), {len(root['legs'])} leg(s)"]
+        for leg in trajectories:
+            lines.append(f"  {leg['breadcrumb'].ljust(width)}  {leg['outcome'].ljust(26)}"
+                         f"  rays {leg['rays'] or '-'}  shaders {leg['shaders']}")
+        blocks.append("\n".join(lines))
+
+    return "\n\n".join(blocks)
+
 
 class _TableFormatMixin:
     """Writes `HEADER_LINE` before the first row, and keeps every line on the grid.
@@ -364,12 +605,24 @@ def _cli(argv) -> int:
     parser.add_argument("--types", nargs="*", default=None,
                         help="filter to these TYPE tokens, e.g. --types %s %s"
                              % (TERMINATION, SHADERS))
+    parser.add_argument("--trajectories", action="store_true",
+                        help="group the log by trajectory instead of printing the table: "
+                             "one block per detector, one line per ray path, with the "
+                             "outcome the log reports and the shader terms it gathered")
     args = parser.parse_args(argv)
 
     if not os.path.exists(args.log_file):
         print("no such log file: %s\npass a path, e.g. `python -m src.utilities.logconfig "
               "results/luminous.log`" % args.log_file, file=sys.stderr)
         return 2
+
+    if args.trajectories:
+        clusters = trajectory_clusters(read_log_lines(args.log_file))
+        if not clusters:
+            print("no trace records in %s (empty log?)" % args.log_file, file=sys.stderr)
+            return 1
+        print(format_trajectories(clusters))
+        return 0
 
     table = read_log_table(args.log_file, types=args.types)
     if not table:

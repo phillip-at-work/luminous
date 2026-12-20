@@ -41,10 +41,10 @@ An object-oriented ray trace library with a scriptable API. See repo `https://gi
 - Every detector model runs only on a trajectory that reaches a source, so every
   `SHADERS` row of the trace log is a term of the pixel sum - see Trace Log below.
 - The proof a wall shades on is that the chain on the far side of it ENDED AT a
-  source - `RayContribution.reached_source` - not that radiance of nonzero value
+  source - `RayContribution.reached_source` - not that rays of nonzero value
   arrived. The difference is a colour: a tint is a FACTOR, so a source and a wall must
   share spectrum, and a pure-red source behind a glass that passes no red has a
-  complete chain and a transmitted radiance of exactly zero. Both walls still tint and
+  complete chain and transmitted rays tinted to exactly zero. Both walls still tint and
   still log their row, because a term of the sum is allowed to be zero and a missing
   transition is not: a volume crossed straight is two `transmission_model` rows in
   that scene too. `tests/test_reverse_trace_refraction.py::TestTransmissionIsATint`
@@ -59,8 +59,8 @@ An object-oriented ray trace library with a scriptable API. See repo `https://gi
   wall_once` pins four walls of two volumes, and the examples repo's
   `multi_volume_transmittance.py` prints that product for 1, 2 and 3 balls and paints
   the chain against a lit wall.
-- The one place the reverse tracer gates on radiance rather than on a reached source
-  is the reflection of a bounce's gathered light, whose VALUE is that radiance: where
+- The one place the reverse tracer gates on the ray bundle rather than on a reached
+  source is the reflection of a bounce's gathered light, whose VALUE is that bundle: where
   the leg carried none, the shading is worth nothing and no row is written. Making the
   highlight of a source seen BY a reflection leg a term of its own is roadmap 14.
 - Cannot image sources. e.g., sources in the detector's view are invisible
@@ -112,10 +112,6 @@ The file is written in the order the ray tree is walked, so the same rows read t
 ways. A trajectory - one root-to-leaf path, what a reader means by "a ray path" - is
 recovered from the `path:` breadcrumb and that order, which is how grouping costs the
 file nothing: no column is added, and an asserted log never has to be re-laid.
-
-```python
-scene.show_trajectories()   # one block per detector, one line per ray path
-```
 
 ```bash
 python -m src.utilities.logconfig ../results/luminous.log --trajectories
@@ -220,14 +216,14 @@ for reading with the eye only, never for a log a test asserts against.
 7) multi-thread or multi-process support for multiple detectors
 8) add support for specific source ray geometries (standard parameterized implementations for laser, isotropic source, etc.)
 9) reformulate ray trajectories from detector such as to assume a pinhole or lens assembly (currently transmits along the normal). `Camera._compute_initial_ray_directions` adds only `pointing_direction.z` to the pixel's OFFSET from the camera position, so a camera pointing along x aims its fan along z, and `Laser._compute_initial_ray_directions` shares the quirk. Every example aims along z, so nothing in the suite or the examples shows it
-10) gate the FORWARD trace's detector models on the reverse trace's `RayContribution` protocol: a model must not run on a trajectory that reaches no source, and `_transmission_model` must tint light the forward trace carries rather than mint it. It is also stale in shape: it calls `_transmission_model(element, start_point, intersection_point, hit)`, four arguments to the ABC's six (the chain's `End` sources and the arriving radiance are now required), and it must call the model at EACH of its two transmission hops, not once per surface - no example and no test exercises the forward trace, so this is unverified code
+10) gate the FORWARD trace's detector models on the reverse trace's `RayContribution` protocol: a model must not run on a trajectory that reaches no source, and `_transmission_model` must tint light the forward trace carries rather than mint it. It is also stale in shape: it calls `_transmission_model(element, start_point, intersection_point, hit)`, four arguments to the ABC's six (the chain's `End` sources and the arriving rays are now required), and it must call the model at EACH of its two transmission hops, not once per surface - no example and no test exercises the forward trace, so this is unverified code
 11) remove the duplicate visibility query: a leg's `End` answer is computed at its own vertex and the parent re-asks it for the direct-illumination reflection at the same point, which the vetted logs of `tests/test_reverse_trace.py` pin as two `CONTEXT` rows
 12) Fresnel for opaque elements: they carry no refractive index in this framework, so their reflection weight is 1 and their absorption is the surface model's job
 13) index the logged states by `End`: every `SHADERS` row is already gated on reaching an `End` vertex, so give it that vertex's identity - the `node_id`(s) of the source(s) whose light the term carries, so a scene with more than one `End` is legible from the log. `SHADERS` rows are the only rows that need it, and every pinned log that carries one (including the vetted module) must be re-baselined with it
 14) the specular highlight of a source seen BY a reflection leg. A leg that reaches a
-    source at a bounce vertex carries its VISIBILITY, not its radiance - the Emission
+    source at a bounce vertex carries its VISIBILITY, not its rays - the Emission
     shader belongs to the sensor's `End` vertex alone - so the bounce term, weighted by
-    the radiance the leg carried, is 0 where the leg only saw the source. The term is a
+    the rays the leg carried, is 0 where the leg only saw the source. The term is a
     second shading call on the leg's SOURCE list, as the direct-illumination branch
     makes at the surface's own vertex. It adds a `reflection_model` row per lit
     reflection leg, so every pinned log must be re-baselined with it

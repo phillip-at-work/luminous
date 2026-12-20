@@ -46,6 +46,23 @@ class Detector(ABC):
         '''
         Tint or otherwise weight pixel data model at reflection event.
 
+        Called at a surface on two grounds, and on no others: the surface is in
+        direct view of a source, in which case `intersection_map` carries that
+        source and the model shades the light that arrives directly; or the
+        reflection fork below this surface gathered light, in which case
+        `intersection_map` carries one entry whose
+        'intersection_point_illuminated' marks the rays that carry it, and `Scene`
+        multiplies what this model returns by those arriving rays.
+
+        A leg whose whole subtree finds no source runs no model. That is what makes
+        the `SHADERS` records of a trace log the terms summed into the data set: a
+        model that fired on a dead path would mint light out of a shadow, and the
+        log would claim a term the pixel never received.
+
+        The Fresnel share of a surface's split is applied by `Scene`, not here - `r`
+        at a transparent wall, 1 at an opaque one, where no index boundary exists.
+        This model is the surface's shading, not its energy budget.
+
         Support for multiple sources MUST be implemented here!
         e.g., shaded pixel values are the sum or weighted sum of the contributions of sources which illuminate that pixel
 
@@ -55,7 +72,7 @@ class Detector(ABC):
             surface_normal_at_intersection (Vector): Normal vector with respect to element's surface at point of intersection
             direction_to_origin_unit (Vector): Source direction for ray(s). Note that because rays are traced in reverse, these rays originate from the Detector (not the Source) or the previous reflection
             intersection_map (list[dict]): A list of dicts representing how each source interacts with `intersection_point`. Each dict in the list contains the following keys: 'source' represents one Source object, 'direction_to_source_unit' is the Vector direction from `intersection_point` to Source, 'intersection_point_illuminated' is a numpy array of booleans indicating if corresponding rays are illuminated by that Source, else, are in a shadow
-            reflection_weight (NDArray[np.number]): A numpy array of numbers where each value is [0, 1]. Indicates how much of the antecedent ray reflects (versus transmits).
+            intersection_mask (NDArray[np.bool_]): the rays this fork describes, in the index space the model's per-ray arrays are written in
         '''
         pass
 
@@ -64,9 +81,41 @@ class Detector(ABC):
                             element: Element,
                             initial_intersection: Vector,
                             final_intersection: Vector,
+                            intersection_map: list[dict],
+                            arriving_rays: Vector,
                             intersection_mask: NDArray[np.bool_]) -> Vector | None:
         '''
         Tint or otherwise weight pixel data model at transmission event.
+
+        Called at EVERY wall a ray crosses, once per `Transmit` transition of the
+        state tabulation (`src/state_machine/state-tabulation.md`). A volume crossed
+        straight is two such transitions - `T_IN` into the volume and `T_OUT` out of
+        it - so a traversal of one element is tinted twice, once at each wall, and a
+        chain of n elements calls this model 2n times. The Fresnel share `t` of each
+        crossing is applied by `Scene`, not here.
+
+        The light that crossing carries is the sum of two things, and the model
+        tints both:
+
+            intersection_map   the sources in direct view of the vertex this hop
+                               ends at - the `End` vertex of the chain - each at
+                               unit weight, exactly as `_emission_model` takes them
+            arriving_rays      what the leg beyond that vertex gathered: a second
+                               volume, a mirror, anything the chain struck past it
+
+        `initial_intersection` and `final_intersection` bound the segment THIS call
+        owns. At the exit wall that segment is the path walked inside the volume,
+        which is what absorption integrates over. At the entering wall the hop ends
+        at the wall it crossed, so both points are that wall: the segment has no
+        length, and the in-volume path is measured by the far wall's own call. Do
+        not integrate a path from `initial_intersection` alone and assume the pair
+        straddles the volume - at the entering call it does not.
+
+        The model is a tint, never a source: it scales what it is given and mints
+        nothing of its own. `Scene` calls it only when at least one of the two is
+        present, so an empty map beside a zero `arriving_rays` cannot happen -
+        a leg sealed inside a volume that finds no source runs no model at all, and
+        the trace log records no `transmission_model` row for it.
 
         # TODO document parameters
         '''
@@ -79,6 +128,12 @@ class Detector(ABC):
         '''
         Tint or otherwise weight pixel data model when ray's origin position is in direct view of the source.
         This method need not be implemented for detectors used only for forward traces.
+
+        Called on the `START` leg alone, where a pixel of the sensor is itself in
+        direct view of a source: that vertex is the `End` of the state tabulation,
+        and the Emission shader belongs to it and to no bounce vertex. A vertex
+        reached by a reflection or a transmission gathers its light through the
+        surface model of the wall it struck, never by emitting from here.
 
         # TODO document parameters
         '''
@@ -113,7 +168,7 @@ class PowerMeter(Detector, Circle):
         # TODO apply reflection model directly to self.pixels
         pass
     
-    def _transmission_model(self, element, initial_intersection, final_intersection, intersection_mask):
+    def _transmission_model(self, element, initial_intersection, final_intersection, intersection_map, arriving_rays, intersection_mask):
         raise NotImplementedError("Not yet implemented")
     
     def _emission_model(self, detection_area_normal, intersection_map):
@@ -168,16 +223,34 @@ class Camera(Detector, Square):
 
         return self.ambient_dark + s
     
-    def _transmission_model(self, element, initial_intersection, final_intersection, intersection_mask):
+    def _transmission_model(self, element, initial_intersection, final_intersection, intersection_map, arriving_rays, intersection_mask):
 
-        # TODO this current implementation isn't great
-        # next version should do two things: diminish the intensity of the ray passing through the medium and tint that ray based upon element color
+        # The glass tints what crosses it: Beer-Lambert along the path the ray walked
+        # inside the volume, times the colour of the wall it crossed. It is a factor
+        # and nothing more - the light it acts on is what the vertex this hop ends at
+        # sees (the sources of the chain's `End` vertex, at unit weight, as
+        # `_emission_model` takes them) plus whatever the leg beyond it brought back.
+        # Give it nothing and it returns nothing, which is why `Scene` asks before it
+        # calls.
+        #
+        # `Scene` calls this once per wall, so a ray crossing a volume is tinted twice
+        # - once by each wall's colour - and the two factors multiply. Only the exit
+        # wall's call has a path inside the volume to attenuate: at the entering wall
+        # the two points coincide, the path is 0, and `beers_law_attenuation` is 1.
+        #
+        # `user_params={'absorbance': a}` on the element sets the per-unit-length
+        # absorption; a = 0 (the default) leaves the path term at 1.
 
-        internal_travel_distance: Vector = (final_intersection - initial_intersection).magnitude() 
-        entry_color = element.surface_color(initial_intersection)
-        exit_color = element.surface_color(final_intersection)
-        beers_law_attenuation = mixed_color = (entry_color + exit_color) * 0.5 # * np.exp(-internal_travel_distance)
-        return beers_law_attenuation
+        internal_travel_distance: Vector = (final_intersection - initial_intersection).magnitude()
+        beers_law_attenuation = np.exp(-getattr(element, 'absorbance', 0.0) * internal_travel_distance)
+        mixed_color = (element.surface_color(initial_intersection) + element.surface_color(final_intersection)) * 0.5
+        tint = mixed_color * beers_law_attenuation
+
+        crossing: Vector = arriving_rays
+        for v in intersection_map:
+            crossing = crossing + v['source'].color * v['intersection_point_illuminated']
+
+        return tint * crossing + self.ambient_dark
         
     def _emission_model(self, detection_area_normal: Vector, intersection_map):
 

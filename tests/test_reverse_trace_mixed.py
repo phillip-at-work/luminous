@@ -69,7 +69,7 @@ class TestReflectionThenRefraction:
         (d=2). Light comes back the way it came, tinted at each wall it crosses:
         the Transmission shader runs at the wall the ray leaves (b=1, d=1) and
         again at the wall it entered (b=1, d=0), and the mirror vertex, receiving
-        that radiance from its child leg, shades at (b=0). Three terms, and the
+        that ray bundle from its child leg, shades at (b=0). Three terms, and the
         only three legs that reach the lamp. The clamp is felt at both glass
         walls - each reports `bounces_exhausted` rather than forking a subsurface
         leg. Pixel must arrive lit.

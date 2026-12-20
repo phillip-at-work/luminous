@@ -17,7 +17,7 @@ class Element(ABC):
             center (Vector): Element's center position in 3D space
             color (Vector): Element's color
             refractive_index (float): Refractive index of the element
-            user_params (dict): Additional user-defined parameters
+            user_params (dict): Additional user-defined parameters, merged onto the instance (a key naming an existing attribute raises). The detector models read the keys they know: `specular` and `n_s` (Phong shininess) in `_reflection_model`, `absorbance` - Beer-Lambert absorption per unit path length inside the volume - in `_transmission_model`. An element with no `absorbance` is tinted by its color alone.
         '''
         self.node_id = validate_node_id(node_id)
         self.center = center

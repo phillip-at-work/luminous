@@ -171,12 +171,14 @@ class Scene:
         return time.perf_counter() - self.start_time
 
     def attach_ray_debugger(self, path="./results", filename="debug_ray_trace", display_3d_plot=True):
-        self.ray_debugger_reverse = ConcreteRayDebugger()
-        self.ray_debugger_forward = ConcreteRayDebugger()
+        debugger = ConcreteRayDebugger()
+        if self.REVERSE_TRACE:
+            self.ray_debugger_reverse = debugger
+        else:
+            self.ray_debugger_forward = debugger
 
         def plot_ray_trace_wrap_user_args():
-            self.ray_debugger_reverse.plot(path=path, filename=filename, display_3d_plot=display_3d_plot)
-            self.ray_debugger_forward.plot(path=path, filename=filename, display_3d_plot=display_3d_plot)
+            debugger.plot(path=path, filename=filename, display_3d_plot=display_3d_plot)
         atexit.register(plot_ray_trace_wrap_user_args)
 
     def __iadd__(self, obj):
@@ -260,7 +262,7 @@ class Scene:
                 pixel_rays = source._compute_initial_ray_directions(source.pixels)
 
                 # ray debugger
-                self.ray_debugger_reverse.add_point(source.pixels, color=(255,0,0))
+                self.ray_debugger_forward.add_point(source.pixels, color=(255,0,0))
             
                 for detector in self.detectors:
 
@@ -269,10 +271,10 @@ class Scene:
 
                     # ray debugger
                     source_pointing_dir: Vector = source.position + source.pointing_direction
-                    self.ray_debugger_reverse.add_point(source.position, color=(0, 255, 100))
-                    self.ray_debugger_reverse.add_vector(start_point=source.position, end_point=source_pointing_dir, color=(255, 100, 0))
-                    self.ray_debugger_reverse.add_point(source.pixels, color=(255,100,0))
-                    self.ray_debugger_reverse.add_element(detector, color=(0,50,150))
+                    self.ray_debugger_forward.add_point(source.position, color=(0, 255, 100))
+                    self.ray_debugger_forward.add_vector(start_point=source.position, end_point=source_pointing_dir, color=(255, 100, 0))
+                    self.ray_debugger_forward.add_point(source.pixels, color=(255,100,0))
+                    self.ray_debugger_forward.add_element(detector, color=(0,50,150))
 
                     source_label = source.node_id
                     trace(logger, ORIGIN, source_label, detector.node_id, "init_trace", n=pixel_rays.x.size)
@@ -283,42 +285,6 @@ class Scene:
             self.counter += 1
             from_label = most_recent_origin(path)
             trace(logger, LEG, from_label, recursion_enum, "forward_leg", hop=self.counter, b=bounce, path=path)
-
-            #
-            # detection
-            #
-
-            # if not self.REVERSE_TRACE:
-
-            #     for detector in self.detectors:
-                    
-            #         # for reverse traces, check to see if ray `origin` is in direct view of a source.
-
-            #         direction_to_detector: Vector = source.center - origin
-            #         direction_to_source_unit: Vector = direction_to_detector.norm()
-            #         intersections_blocking_source: list[NDArray[np.float64]] = [element.intersect(origin, direction_to_source_unit) for element in self.elements]
-            #         minimum_distances_with_standoff: NDArray[np.float64] = reduce(np.minimum, intersections_blocking_source)
-            #         distances_to_source = direction_to_detector.magnitude()
-            #         intersection_point_illuminated: NDArray[np.bool_] = minimum_distances_with_standoff >= distances_to_source
-
-            #         if recursion_enum == 'START':
-            #             ray_intersects_detector_surface = detector.pointing_direction.dot(direction_to_detector) > 0
-            #             intersection_point_illuminated = intersection_point_illuminated & ray_intersects_detector_surface
-
-            #         if np.sum(intersection_point_illuminated) < 1:
-            #             continue
-
-            #         direction_to_source_minima: Vector = direction_to_detector.extract(intersection_point_illuminated)
-            #         origin_point_illuminated: Vector = origin.extract(intersection_point_illuminated)
-            #         intersection_to_source: Vector = origin_point_illuminated + direction_to_source_minima
-
-            #         self.ray_debugger_reverse.add_vector(start_point=origin_point_illuminated, end_point=intersection_to_source, color=(255,0,255)) # to sources
-
-            #         self.intersection_map.append({'source': source, 'direction_to_source_unit': direction_to_source_unit, 'intersection_point_illuminated': intersection_point_illuminated})
-
-            #         # # store rays for forward tracing
-            #         # r = (origin_point_illuminated - intersection_to_source).norm()
-            #         # source._enqueue_rays(origin=intersection_to_source, direction=r, detector=detector)
 
             #
             # reflections and transmissions
@@ -423,7 +389,7 @@ class Scene:
                             elif recursion_enum == 'TRANS-IN':
                                 color = (0,255,255) # transmitted ray (cyan)
 
-                            self.ray_debugger_reverse.add_vector(start_point=start_point, end_point=intersection_point, color=color)
+                            self.ray_debugger_forward.add_vector(start_point=start_point, end_point=intersection_point, color=color)
                             surface_normal_at_intersection: Vector = element.compute_inward_normal(intersection_point)
                             #
                             # transmission
@@ -433,7 +399,7 @@ class Scene:
 
                         else:
 
-                            self.ray_debugger_reverse.add_vector(start_point=start_point, end_point=intersection_point, color=(0,0,255)) # surface reflected ray (blue)
+                            self.ray_debugger_forward.add_vector(start_point=start_point, end_point=intersection_point, color=(0,0,255)) # surface reflected ray (blue)
                             surface_normal_at_intersection: Vector = element.compute_outward_normal(intersection_point)
 
                         intersection_point_with_standoff: Vector = intersection_point + surface_normal_at_intersection * self.standoff_distance
@@ -471,9 +437,7 @@ class Scene:
 
         rays = Vector(np.zeros(direction.x.shape), np.zeros(direction.y.shape), np.zeros(direction.z.shape))
 
-        # `End` of the state tabulation, at this vertex: the sources in direct view
-        # from here, and the rays that see them. It seeds `reached_source`, the
-        # proof the parent shades on, and it gates the START vertex's emission.
+        # The `End` vertex of the state tabulation, here: the sources in direct view from this vertex.
         end: NDArray[np.bool_] = np.zeros(direction.x.shape, dtype=bool)
         end_sources: list = []
 
@@ -510,31 +474,19 @@ class Scene:
             end_sources.append({'source': source, 'direction_to_source_unit': direction_to_source_unit, 'intersection_point_illuminated': intersection_point_illuminated})
             end |= intersection_point_illuminated
 
-            # # store rays for forward tracing
-            # r = (origin_point_illuminated - intersection_to_source).norm()
-            # source._enqueue_rays(origin=intersection_to_source, direction=r, detector=detector)
-
-        # The proof this leg's PARENT shades on: the rays of this leg whose route
-        # ended at an `End` vertex. It begins as `end` - a source in direct view from
-        # here - and grows with every child that reached one. It is not `contributed`:
-        # a tint may annihilate the light it is given (a glass that passes no red under
-        # a lamp that emits no green), and a chain that is complete but dark is still
-        # complete. See `RayContribution`.
+        # `reached_source`: the rays whose route ended at an `End` vertex, growing
+        # with every child that reached one. See `RayContribution`
         reached_source: NDArray[np.bool_] = end.copy()
 
         #
         # emission
         #
 
-        # the sensor's own term, and the state tabulation gives the Emission shader to
-        # the `End` of the START vertex alone: a bounce vertex gathers light through the
-        # surface model of the wall it struck, never through an emission of its own
+        # The Emission shader belongs to the START vertex's `End` alone (state tabulation)
         if recursion_enum == 'START' and end_sources:
             ray_data = detector._emission_model(detector.pointing_direction, end_sources)
             trace(logger, SHADERS, from_label, detector.node_id, "emission_model", hop=self.counter, b=bounce, d=transmission_depth, src=len(end_sources))
-            # `ray_data` is scored over every ray of this leg, so the mask is a
-            # multiplier here, not a `place`: the rays that see no source get zero,
-            # and the ones that do keep their own value, in their own slot.
+            # `ray_data` is scored over every ray of this leg: multiply by `end`, do not `place`.
             rays += ray_data * end
 
         #
@@ -571,9 +523,8 @@ class Scene:
                 # the medium the ray is IN, and the medium it heads INTO at this wall
                 n_from, n_to = (element.refractive_index, self.refractive_index) if inside_a_volume else (self.refractive_index, element.refractive_index)
 
-                # Fresnel governs a wall only where there is an index boundary. An OPAQUE
-                # element has no refractive index in this framework, so a reflection off it
-                # carries all of the light it gathers: its look is the surface model's job.
+                # An OPAQUE element has no refractive index in this framework: its reflection
+                # weight is 1, and its look is the surface model's job.
                 if element.transparent:
                     reflect_weight, transmit_weight = self._fork_weights(incident_ray, surface_normal_at_intersection, n_from, n_to)
                 else:
@@ -616,35 +567,15 @@ class Scene:
                     # transmission INTO the volume: the Transmission shader's other hop
                     #
 
-                    # The tabulation assigns the Transmission shader to the `Transmit`
-                    # transition, and a volume is crossed by TWO of them - the hop in
-                    # (`T_IN`, shaded here) and the hop out (`T_OUT`, shaded by the
-                    # block below). Each wall therefore tints the light that crosses
-                    # it, and one traversal of one element carries two
-                    # `transmission_model` records: the pair of walls.
-                    #
-                    # The gate is the far wall's gate for the far wall's reason: the shader
-                    # runs where light crosses, and light crosses where the chain on the far
-                    # side of this wall ENDED AT a source - the `End` vertex at the far end
-                    # of the volume, a bounce gathered beyond it, a source in direct view of
-                    # the vertex just inside this wall. The proof is `reached_source`, not
-                    # the rays that arrived: a tint can annihilate what it is given (a
-                    # glass that passes no red under a lamp that emits no green), and the
-                    # transition still happened and its term still belongs in the sum. A leg
-                    # sealed inside a volume that finds no source has no light to tint, mints
-                    # nothing, and the wall it entered runs no model at all.
-                    #
-                    # The child's data arrives in the fork's index space, so it is
-                    # re-expressed in this surface's space first: the identity when every
-                    # ray entered, which is every ray of every scene that does not
-                    # total-reflect at an entrance.
+                    # A volume is crossed by TWO `Transmit` transitions - this `T_IN` hop and the
+                    # `T_OUT` hop below - so one traversal carries two `transmission_model` records.
+                    # The gate is `reached_source`, like the far wall's (see `RayContribution`);
+                    # the child's fork-space data is relabeled into this surface's index space.
                     entering_sources, entering_reached, entering_rays = relabel_contribution(entering, enter_fork_mask, hit)
 
                     if np.any(entering_reached):
 
-                        # This hop ends at the wall it crossed, so the segment it owns is
-                        # that wall alone; the path travelled INSIDE the volume is measured
-                        # by the far wall's own call, which owns the segment between walls.
+                        # This hop ends at the wall it crossed; the far wall's call measures the in-volume path.
                         tinted_rays = detector._transmission_model(
                             element, intersection_point, intersection_point,
                             entering_sources, entering_rays, hit)
@@ -663,20 +594,12 @@ class Scene:
 
                     self.ray_debugger_reverse.add_vector(start_point=start_point, end_point=intersection_point, color=(255,0,0) if recursion_enum == 'SUBSURF-REFLECT' else (0,255,255)) # subsurface (red) / transmitted (cyan)
 
-                    # the exit fork's data, in this surface's index space: the sources in
-                    # direct view of the exit vertex - the `End` vertex of the chain - and
-                    # the light the fork gathered from whatever it struck beyond that wall.
-                    # A wall whose fork total-reflects every ray carries a dark contribution,
-                    # so all three come out empty and no model runs.
+                    # The exit fork's data, relabeled into this surface's index space; a wall whose
+                    # fork total-reflects every ray yields all-empty and runs no model.
                     beyond_sources, beyond_reached, beyond_rays = relabel_contribution(beyond, exit_fork_mask, hit)
 
-                    # the Transmission shader tints light that crosses this volume, so it
-                    # runs only where light crosses it: the far vertex has a source in view,
-                    # or the leg beyond that wall gathered light from what it struck. The
-                    # proof is `reached_source` and not the rays that arrived, because a
-                    # tint can annihilate what it is given and the crossing still happened.
-                    # A leg sealed inside a volume that finds no source has nothing to tint,
-                    # and runs no model at all.
+                    # Runs only where light crossed: the gate is `reached_source`, not the
+                    # rays that arrived (see `RayContribution`).
                     if np.any(beyond_reached):
 
                         tinted_rays = detector._transmission_model(element, start_point, intersection_point, beyond_sources, beyond_rays, hit)
@@ -695,15 +618,8 @@ class Scene:
                     # the bounce budget is spent at this surface, so this leg ends here
                     trace(logger, TERMINATION, from_label, element.node_id, "bounces_exhausted", hop=self.counter, b=bounce, d=transmission_depth, mask=hit)
 
-                # A fork that carries no light is not taken. The tabulation lists the
-                # transitions a surface offers, and `Transmit (Brewster or Index-matched)`
-                # is one of them: a wall whose index equals the medium around it reflects
-                # exactly nothing (`r` is 0), and no row of the table offers such a
-                # surface `Reflect`. So it forks no reflection leg, and no
-                # `reflection_model` runs there to log a term of zero energy. An OPAQUE
-                # wall carries the scalar weight 1 by definition, and a wall of any other
-                # index reflects something at every angle, so this mask is every ray of
-                # `hit` everywhere except at an index-matched surface.
+                # This mask is every ray of `hit` except at an index-matched surface, which
+                # reflects nothing (`r` is 0) and so forks no reflection leg (state tabulation).
                 takes_reflect: NDArray[np.bool_] = np.broadcast_to(np.asarray(reflect_weight) > 0, incident_ray.x.shape)
                 reflect_fork_mask: NDArray[np.bool_] = place_mask(takes_reflect, hit)
 
@@ -715,10 +631,7 @@ class Scene:
                     traversal = R_INT if inside_a_volume else R_EXT
                     e = "SUBSURF-REFLECT" if inside_a_volume else "SURF-REFLECT"
 
-                    # the tree is walked and logged in full, contributing legs and dead ones
-                    # alike: the log is the shape of the trace, and a leg that found no
-                    # source is a fact about the scene worth reading. What it does not do,
-                    # finding no source, is run a model.
+                    # Every leg is logged, contributing or dead; a leg that found no source runs no model.
                     trace(logger, INTERSECT, from_label, element.node_id, traversal, hop=self.counter, b=bounce, d=transmission_depth, mask=reflect_fork_mask)
 
                     reflected_ray = self._reflected_ray(incident_ray, surface_normal_at_intersection)
@@ -727,19 +640,9 @@ class Scene:
                     # the fork's proof joins this leg's, in this leg's index space
                     reached_source |= place_mask(reflected.reached_source, reflect_fork_mask)
 
-                    # the child's answer, in this surface's index space: the identity when
-                    # every ray of this hit reflects, which is every ray of every scene
-                    # whose walls are not index-matched.
-                    #
-                    # This term is gated on `contributed`, not on `reached_source`, and it
-                    # is the one place in the reverse tracer that is: the term's VALUE is
-                    # the rays the leg carried, so where it carried none there is no
-                    # term to record. A leg that reached a source at a bounce vertex carries
-                    # the source's visibility, not its rays - the Emission shader belongs
-                    # to the sensor's `End` vertex alone - and shading that is worth nothing
-                    # is a row that lies. The highlight of a source seen by a reflection leg
-                    # is the shader call that would need the leg's SOURCE list, and that is
-                    # unimplemented (README roadmap).
+                    # The child's answer, relabeled into this surface's index space.
+                    # This term is gated on `contributed`: its VALUE is the rays the leg carried.
+                    # The highlight of a source seen BY a reflection leg is README roadmap 14.
                     reflected_contributed: NDArray[np.bool_] = relabel_mask(reflected.contributed, reflect_fork_mask, hit)
                     reflected_rays: Vector = relabel_vector(reflected.rays, reflect_fork_mask, hit)
 
@@ -800,14 +703,7 @@ class Scene:
 
                     self.intersection_map.clear()
 
-                    # NOTE not sure if the existing `transmission from volume` is sufficient to allow rays to transmit and reflect for enum `SUBSURF-REFLECT`
-
-        # what this vertex is worth, and what it proves about the light:
-        # `contributed` says light reached this vertex from below, and
-        # `reached_source` - this leg's `end` view unioned with every child's own -
-        # says a route through here ENDED AT a source. The parent shades the
-        # transition that made this leg on the strength of `reached_source`, and
-        # weights its term with `rays`.
+        # `contributed`: the rays here are nonzero; `reached_source`: a route through here ended at a source.
         contributed: NDArray[np.bool_] = (rays.x != 0) | (rays.y != 0) | (rays.z != 0)
 
         return RayContribution(rays=rays, contributed=contributed,
@@ -866,9 +762,8 @@ class Scene:
         if not np.any(forks):
             return dark_contribution(hit.shape), hit
 
-        # the transmitted direction is computed only for the rays that take the
-        # fork: past the critical angle it does not exist, and the square root of
-        # a negative would yield nan for rays this fork discards a line later
+        # The transmitted direction is computed for fork-taking rays only: past the
+        # critical angle it does not exist, and the raw sqrt yields nan.
         intersection_point_with_standoff: Vector = (intersection_point - surface_normal_at_intersection * self.standoff_distance).extract(forks)
         transmitted_ray = self._transmitted_ray(incident_ray.extract(forks), surface_normal_at_intersection.extract(forks), n_from, n_to)
         fork_mask: NDArray[np.bool_] = place_mask(forks, hit)
@@ -904,9 +799,8 @@ class Scene:
         # REF: [de Greve, 2006, Reflections and Refractions in Ray Tracing]
         n = n1 / n2
         cos_theta_i = -incident_ray.dot(surface_normal)
-        # clipped: past the critical angle sin^2 theta_t is over 1, the transmitted ray
-        # does not exist, and the raw sqrt yields nan - `_fork_weights` overwrites these
-        # rays with r = 1, t = 0, and needs the arithmetic below to stay finite to do it
+        # clipped: past the critical angle the transmitted ray does not exist, and the raw
+        # sqrt yields nan - `_fork_weights` needs these finite to overwrite them with r=1, t=0.
         sin_theta_t_squared = np.clip((n ** 2) * (1 - cos_theta_i**2), 0.0, 1.0)
         cos_theta_t = np.sqrt(1 - sin_theta_t_squared)
         perpendicular_component = ((n1 * cos_theta_i - n2 * cos_theta_t) / (n1 * cos_theta_i + n2 * cos_theta_t)) ** 2

@@ -16,31 +16,12 @@ class Source(ABC):
         '''
         self.node_id = validate_node_id(node_id)
 
-        # these represent rays which terminate at a source during a reverse ray trace
-        # enqueued as though they were leaving the source. not used as of 2/11/26.
-        self.ray_emission_direction = dict()
-        self.ray_emission_origin = dict()
-
     @abstractmethod
     def _compute_initial_ray_directions(self):
         '''
         Compute initial ray trajectories FROM a source. Used in forward traces only.
         '''
         pass
-
-    def _enqueue_rays(self, origin: Vector, direction: Vector, detector):
-        '''
-        Enqueue rays from a reverse ray trace, which can be replayed in the forward direction.
-        When replaying rays, use initial recursion call: _recursive_path_trace(... origin=source.ray_emission_origin[detector], ...)
-        '''
-        
-        if self.ray_emission_direction.get(detector) is None:
-            self.ray_emission_direction[detector] = direction
-            self.ray_emission_origin[detector] = origin
-        
-        else:
-            self.ray_emission_direction[detector]._merge(direction)
-            self.ray_emission_origin[detector]._merge(origin)
 
 class IsotropicSource(Source, Sphere):
     def __init__(self, node_id: str, center: Vector, radius: float, color: Vector):

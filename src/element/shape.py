@@ -92,10 +92,6 @@ class Square(Shape):
         else:
             self.screen_height = screen_height
 
-        self.ray_emission_direction = list()
-        self.ray_emission_origin = list()
-        self.ray_spectrum = list()
-    
         self.top_left = None
         self.top_right = None
         self.bottom_left = None

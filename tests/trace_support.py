@@ -104,10 +104,10 @@ def clamped_scene(tmp_path, monkeypatch, bounce_count: int, index_of_refraction:
     """
     A reverse-tracing scene whose reflection budget is clamped for readability.
 
-    `Scene` reads `BOUNCE_COUNT` from its own module at trace time, so patching
-    the module attribute bounds the recursion for this test only - pytest
-    restores it afterwards. See the module docstring for why a transmitting
-    scene needs this.
+    The tracers read `BOUNCE_COUNT` from `src.scene.limits` at trace time, so
+    patching the module attribute bounds the recursion for this test only -
+    pytest restores it afterwards. See the module docstring for why a
+    transmitting scene needs this.
 
     Args:
         tmp_path: pytest's per-test temporary directory
@@ -118,7 +118,7 @@ def clamped_scene(tmp_path, monkeypatch, bounce_count: int, index_of_refraction:
     Returns:
         A Scene logging to `<tmp_path>/trace.log`, traced with the clamped budget
     """
-    monkeypatch.setattr("src.scene.scene.BOUNCE_COUNT", bounce_count)
+    monkeypatch.setattr("src.scene.limits.BOUNCE_COUNT", bounce_count)
     return traced_scene(tmp_path, index_of_refraction=index_of_refraction)
 
 

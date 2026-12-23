@@ -47,7 +47,7 @@ the `luminous` conda env. Left commented out, no test imports vtk at all.
 import pytest
 from src.math.vector import Vector
 from src.element.element import SphereElement
-from src.element.source import IsotropicSource
+from src.element.source import PointSource
 from src.element.detector import Camera
 from tests.trace_support import (
     assert_log_matches,
@@ -78,7 +78,7 @@ class TestReflectionThenRefraction:
         # ray debugger - uncomment to view this trace (see module docstring; one test at a time, -s)
         # scene.attach_ray_debugger(path="./results", filename="reflect_then_refract_success")
 
-        source = IsotropicSource(
+        source = PointSource(
             node_id="LAMP_1",
             center=Vector(1.7, 0, 1.1),
             radius=0.3,
@@ -167,7 +167,7 @@ class TestRefractionThenReflection:
         # ray debugger - uncomment to view this trace (see module docstring; one test at a time, -s)
         # scene.attach_ray_debugger(path="./results", filename="refract_then_reflect_success")
 
-        source = IsotropicSource(
+        source = PointSource(
             node_id="LAMP_1",
             center=Vector(-0.7, 0, 1.0),
             radius=0.3,
@@ -263,7 +263,7 @@ class TestAlternatingPaths:
         # ray debugger - uncomment to view this trace (see module docstring; one test at a time, -s)
         # scene.attach_ray_debugger(path="./results", filename="reflect_refract_reflect_success")
 
-        source = IsotropicSource(
+        source = PointSource(
             node_id="LAMP_1",
             center=Vector(1.8, 0, 1.0),
             radius=0.3,
@@ -367,7 +367,7 @@ class TestMixedFailure:
         # ray debugger - uncomment to view this trace (see module docstring; one test at a time, -s)
         # scene.attach_ray_debugger(path="./results", filename="mixed_failure")
 
-        source = IsotropicSource(
+        source = PointSource(
             node_id="LAMP_1",
             center=Vector(0.0, 0, 1.2),
             radius=0.3,

@@ -155,6 +155,24 @@ class Detector(ABC):
         '''
         pass
 
+    def start_mask(self, origin: Vector, direction: Vector) -> NDArray[np.bool_]:
+        '''
+        Which rays departing `origin` along `direction` are valid from this detector
+        (`Start Mask Check`, src/state_machine/state-tabulation.md). Permissive by
+        default; override per detector geometry. Gates the START leg's source
+        visibility in reverse traces; leg-pruning enforcement is deferred.
+        '''
+        return np.ones_like(direction.x, dtype=bool)
+
+    def end_mask(self, query_origin: Vector, direction_to_target_unit: Vector) -> NDArray[np.bool_]:
+        '''
+        Which rays departing `query_origin` along `direction_to_target_unit` can see
+        this detector (`End Mask Check`, src/state_machine/state-tabulation.md).
+        Permissive by default; override per detector geometry. Reverse traces end at
+        sources, so this hook is pre-wired for the forward transition, ungated here.
+        '''
+        return np.ones_like(direction_to_target_unit.x, dtype=bool)
+
 class PowerMeter(Detector, Circle):
     '''
     Ideal power meter for measurements in watts
@@ -301,3 +319,30 @@ class Camera(Detector, Square):
         ray_dir = Vector(ray_dir_x, ray_dir_y, ray_dir_z).norm()
 
         return ray_dir
+
+    def start_mask(self, origin: Vector, direction: Vector) -> NDArray[np.bool_]:
+        '''
+        Valid rays from `start` are exactly this camera's pixel grid and each
+        pixel's computed trajectory: the bundle is matched against the same
+        placement and direction routines the tracer launches it from
+        (`Start Mask Check`, src/state_machine/state-tabulation.md).
+        '''
+
+        screen_coords = self.create_screen_coord()
+        trajectories = self._compute_initial_ray_directions(screen_coords)
+
+        origin_is_pixel = (
+            np.isclose(origin.x, screen_coords.x)
+            & np.isclose(origin.y, screen_coords.y)
+            & np.isclose(origin.z, screen_coords.z)
+        )
+        direction_is_trajectory = (
+            np.isclose(direction.x, trajectories.x)
+            & np.isclose(direction.y, trajectories.y)
+            & np.isclose(direction.z, trajectories.z)
+        )
+
+        return origin_is_pixel & direction_is_trajectory
+
+    def end_mask(self, query_origin: Vector, direction_to_target_unit: Vector) -> NDArray[np.bool_]:
+        raise NotImplementedError("Not to be implemented. Camera designed for reverse path traces, which start at the detector; a pixel-grid end mask belongs to forward traces.")

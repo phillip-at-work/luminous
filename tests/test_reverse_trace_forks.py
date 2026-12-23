@@ -45,7 +45,7 @@ import pytest
 
 from src.math.vector import Vector
 from src.element.element import SphereElement
-from src.element.source import IsotropicSource
+from src.element.source import PointSource
 from src.element.detector import Camera
 from src.utilities.logconfig import (
     INTERSECT,
@@ -84,7 +84,7 @@ class TestIndexMatchedWall:
         # ray debugger - uncomment to view this trace (see module docstring; one test at a time, -s)
         # scene.attach_ray_debugger(path="./results", filename="index_matched_wall_no_reflect")
 
-        source = IsotropicSource(
+        source = PointSource(
             node_id="LAMP_1",
             center=Vector(1.115, 0, 0.286),
             radius=0.3,
@@ -160,7 +160,7 @@ class TestEntranceTotalInternalReflection:
         # ray debugger - uncomment to view this trace (see module docstring; one test at a time, -s)
         # scene.attach_ray_debugger(path="./results", filename="void_in_water_entrance_tir")
 
-        source = IsotropicSource(
+        source = PointSource(
             node_id="LAMP_1",
             center=Vector(0, 0, -1.0),
             radius=0.3,

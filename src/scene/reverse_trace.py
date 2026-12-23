@@ -143,6 +143,7 @@ class ReverseTrace:
 
     def __init__(self, scene) -> None:
         self.scene = scene
+        self.start_mask: NDArray[np.bool_] = None
 
     def run(self):
 
@@ -156,6 +157,9 @@ class ReverseTrace:
 
             detector.pixels = detector.create_screen_coord()
             pixel_rays = detector._compute_initial_ray_directions(detector.pixels)
+
+            # rays valid from `start`
+            self.start_mask = detector.start_mask(detector.pixels, pixel_rays)
 
             # ray debugger
             detector_pointing_dir: Vector = detector.position + detector.pointing_direction
@@ -194,9 +198,15 @@ class ReverseTrace:
             distances_to_source = direction_to_source.magnitude()
             intersection_point_illuminated: NDArray[np.bool_] = minimum_distances_with_standoff >= distances_to_source
 
+            # rays that can "see" the source
+            intersection_point_illuminated = intersection_point_illuminated & source.end_mask(origin, direction_to_source_unit)
+
             if recursion_enum == 'START':
                 ray_intersects_detector_surface = detector.pointing_direction.dot(direction_to_source) > 0
                 intersection_point_illuminated = intersection_point_illuminated & ray_intersects_detector_surface
+
+                # rays valid from `start`
+                intersection_point_illuminated = intersection_point_illuminated & self.start_mask
 
             if np.sum(intersection_point_illuminated) < 1:
                 continue

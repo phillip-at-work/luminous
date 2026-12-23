@@ -94,7 +94,7 @@ file matters. The frame carries no cube axes - those actors belong to the window
 import pytest
 from src.math.vector import Vector
 from src.element.element import SphereElement
-from src.element.source import IsotropicSource
+from src.element.source import PointSource
 from src.element.detector import Camera
 from tests.trace_support import assert_log_matches, pixel_is_illuminated, traced_scene
 
@@ -115,7 +115,7 @@ class TestSingleReflection:
         # ray debugger - uncomment to view this trace (see module docstring; one test at a time, -s)
         # scene.attach_ray_debugger(path="./results", filename="one_reflection_success")
 
-        source = IsotropicSource(
+        source = PointSource(
             node_id="LAMP_1",
             center=Vector(0, -1, 6),
             radius=0.3,
@@ -174,7 +174,7 @@ class TestSingleReflection:
         # ray debugger - uncomment to view this trace (see module docstring; one test at a time, -s)
         # scene.attach_ray_debugger(path="./results", filename="one_reflection_failure")
 
-        source = IsotropicSource(
+        source = PointSource(
             node_id="LAMP_1",
             center=Vector(0, 8, 6),
             radius=0.3,
@@ -234,7 +234,7 @@ class TestTwoReflections:
         # ray debugger - uncomment to view this trace (see module docstring; one test at a time, -s)
         # scene.attach_ray_debugger(path="./results", filename="two_reflections_success")
 
-        source = IsotropicSource(
+        source = PointSource(
             node_id="LAMP_1",
             center=Vector(-0.3, 0, 1),
             radius=0.3,
@@ -305,7 +305,7 @@ class TestTwoReflections:
         # ray debugger - uncomment to view this trace (see module docstring; one test at a time, -s)
         # scene.attach_ray_debugger(path="./results", filename="two_reflections_failure")
 
-        source = IsotropicSource(
+        source = PointSource(
             node_id="LAMP_1",
             center=Vector(-1, 0, 1),
             radius=0.3,
@@ -376,7 +376,7 @@ class TestThreeReflections:
         # ray debugger - uncomment to view this trace (see module docstring; one test at a time, -s)
         # scene.attach_ray_debugger(path="./results", filename="three_reflections_success")
 
-        source = IsotropicSource(
+        source = PointSource(
             node_id="LAMP_1",
             center=Vector(-0.95, 0, 1),
             radius=0.3,

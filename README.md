@@ -82,12 +82,12 @@ import logging
 from src.math.vector import Vector
 from src.scene.scene import Scene
 from src.element.element import SphereElement
-from src.element.source import IsotropicSource
+from src.element.source import PointSource
 from src.element.detector import Camera
 from src.utilities.logconfig import TERMINATION, SHADERS, read_log_table
 
 scene = Scene(log_level=logging.DEBUG, log_file="./results/luminous.log")
-scene += IsotropicSource(node_id="SUN", center=Vector(0, 6, 1), radius=0.05, color=Vector(1, 0, 0))
+scene += PointSource(node_id="SUN", center=Vector(0, 6, 1), radius=0.05, color=Vector(1, 0, 0))
 scene += Camera(node_id="CAMERA", width=500, height=500, position=Vector(0, 1, 0),
                 pointing_direction=Vector(0, 0, 1), screen_width=1e-6, screen_height=1e-6)
 scene += SphereElement(node_id="GLASS_1", center=Vector(0, 0.999999, 3), radius=0.5e-6,

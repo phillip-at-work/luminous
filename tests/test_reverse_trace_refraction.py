@@ -101,7 +101,7 @@ import numpy as np
 import pytest
 from src.math.vector import Vector
 from src.element.element import SphereElement
-from src.element.source import IsotropicSource
+from src.element.source import PointSource
 from src.element.detector import Camera
 from tests.trace_support import (
     assert_log_matches,
@@ -136,7 +136,7 @@ class TestSingleRefraction:
         # ray debugger - uncomment to view this trace (see module docstring; one test at a time, -s)
         # scene.attach_ray_debugger(path="./results", filename="one_refraction_success")
 
-        source = IsotropicSource(
+        source = PointSource(
             node_id="LAMP_1",
             center=Vector(1.115, 0, 0.286),
             radius=0.3,
@@ -209,7 +209,7 @@ class TestSingleRefraction:
         # ray debugger - uncomment to view this trace (see module docstring; one test at a time, -s)
         # scene.attach_ray_debugger(path="./results", filename="one_refraction_failure")
 
-        source = IsotropicSource(
+        source = PointSource(
             node_id="LAMP_1",
             center=Vector(2.0, 0, 0.5),
             radius=0.3,
@@ -275,7 +275,7 @@ class TestTwoRefractions:
         # ray debugger - uncomment to view this trace (see module docstring; one test at a time, -s)
         # scene.attach_ray_debugger(path="./results", filename="two_refractions_success")
 
-        source = IsotropicSource(
+        source = PointSource(
             node_id="LAMP_1",
             center=Vector(1.4543, 0, -1.4258),
             radius=0.3,
@@ -377,7 +377,7 @@ class TestTwoRefractions:
         # ray debugger - uncomment to view this trace (see module docstring; one test at a time, -s)
         # scene.attach_ray_debugger(path="./results", filename="two_refractions_failure")
 
-        source = IsotropicSource(
+        source = PointSource(
             node_id="LAMP_1",
             center=Vector(1.115, 0, 0.286),
             radius=0.3,
@@ -468,7 +468,7 @@ class TestThreeRefractions:
         # ray debugger - uncomment to view this trace (see module docstring; one test at a time, -s)
         # scene.attach_ray_debugger(path="./results", filename="three_refractions_success")
 
-        source = IsotropicSource(
+        source = PointSource(
             node_id="LAMP_1",
             center=Vector(1.1557, 0, -3.1451),
             radius=0.3,
@@ -594,7 +594,7 @@ class TestThreeRefractions:
         # ray debugger - uncomment to view this trace (see module docstring; one test at a time, -s)
         # scene.attach_ray_debugger(path="./results", filename="three_refractions_failure")
 
-        source = IsotropicSource(
+        source = PointSource(
             node_id="LAMP_1",
             center=Vector(1.4543, 0, -1.4258),
             radius=0.3,
@@ -723,7 +723,7 @@ class TestTransmissionIsATint:
         # ray debugger - uncomment to view this trace (see module docstring; one test at a time, -s)
         # scene.attach_ray_debugger(path="./results", filename="filter_absorbs_only_source")
 
-        source = IsotropicSource(
+        source = PointSource(
             node_id="LAMP_1",
             center=Vector(1.115, 0, 0.286),
             radius=0.3,
@@ -791,7 +791,7 @@ class TestTransmissionIsATint:
         # ray debugger - uncomment to view this trace (see module docstring; one test at a time, -s)
         # scene.attach_ray_debugger(path="./results", filename="broadband_source_tinted_chain")
 
-        source = IsotropicSource(
+        source = PointSource(
             node_id="LAMP_1",
             center=Vector(1.115, 0, 0.286),
             radius=0.3,
@@ -868,9 +868,9 @@ class TestTransmissionIsATint:
         """
         scene = traced_scene(tmp_path)
         # ray debugger - uncomment to view this trace (see module docstring; one test at a time, -s)
-        scene.attach_ray_debugger(path="./results", filename="two_volumes_in_series")
+        # scene.attach_ray_debugger(path="./results", filename="two_volumes_in_series")
 
-        source = IsotropicSource(
+        source = PointSource(
             node_id="LAMP_1",
             center=Vector(0, 0, 0),
             radius=0.3,
